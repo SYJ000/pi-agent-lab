@@ -21,6 +21,8 @@ export type ChatItem =
 export function buildChatItems(events: StreamEvent[]): ChatItem[] {
   const items: ChatItem[] = [];
   let openAssistant: { seq: number; content: string } | null = null;
+  // 已渲染的最后一条 assistant 正文（用于 agent_end 去重）
+  let lastAssistantContent: string | undefined;
 
   for (const { seq, event } of events) {
     if (event.type === 'agent_start') {
@@ -35,15 +37,15 @@ export function buildChatItems(events: StreamEvent[]): ChatItem[] {
       // 有工具调用时不当作普通文本消息展示（ToolCard 承载）
       if (!e.message.toolCalls?.length) {
         items.push({ kind: 'assistant', seq: openAssistant.seq, content: text, streaming: false });
+        lastAssistantContent = text;
       }
       openAssistant = null;
     } else if (event.type === 'agent_end') {
-      items.push({
-        kind: 'agent-end',
-        seq,
-        output: (event as AgentEndEvent).finalOutput,
-        totalTurns: (event as AgentEndEvent).totalTurns,
-      });
+      const e = event as AgentEndEvent;
+      // finalOutput 与最后一条 assistant 消息重复（正常收尾：最终文本即答复）时不重复渲染
+      if (e.finalOutput && e.finalOutput !== lastAssistantContent) {
+        items.push({ kind: 'agent-end', seq, output: e.finalOutput, totalTurns: e.totalTurns });
+      }
     }
   }
 

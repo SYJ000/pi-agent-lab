@@ -12,7 +12,7 @@ function eventsOf(events: AgentEvent[]): StreamEvent[] {
 }
 
 describe('derive', () => {
-  it('buildChatItems：user/assistant 全文 + 流式 partialContent + agent_end 汇总', () => {
+  it('buildChatItems：正常收尾时 finalOutput 与最后 assistant 重复 → 不重复渲染', () => {
     const items = buildChatItems(
       eventsOf([
         { type: 'agent_start', userInput: '你好' },
@@ -24,10 +24,30 @@ describe('derive', () => {
         { type: 'agent_end', finalOutput: '我是小迪', totalTurns: 1 },
       ])
     );
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(2);
     expect(items[0]).toEqual({ kind: 'user', seq: 0, content: '你好' });
     expect(items[1]).toEqual({ kind: 'assistant', seq: 2, content: '我是小迪', streaming: false });
-    expect(items[2]).toMatchObject({ kind: 'agent-end', output: '我是小迪', totalTurns: 1 });
+    expect(items.some((i) => i.kind === 'agent-end')).toBe(false);
+  });
+
+  it('buildChatItems：finish_task 摘要与正文不同 → agent_end 横幅独立展示', () => {
+    const items = buildChatItems(
+      eventsOf([
+        { type: 'message_start', message: { role: 'assistant', content: '' } },
+        {
+          type: 'message_end',
+          message: {
+            role: 'assistant',
+            content: '正在整理结果',
+            toolCalls: [{ id: 'f1', name: 'finish_task', arguments: '{"summary":"全部完成"}' }],
+          },
+        },
+        { type: 'agent_end', finalOutput: '全部完成', totalTurns: 1 },
+      ])
+    );
+    expect(items.some((i) => i.kind === 'assistant')).toBe(false); // 带工具调用的正文不展示
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'agent-end', output: '全部完成', totalTurns: 1 });
   });
 
   it('buildChatItems：未结束的流式消息标记 streaming 并展示累计内容', () => {
