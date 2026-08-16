@@ -1,0 +1,7 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# esbuild 需要 postinstall 下载平台二进制（tsx/vitest 依赖），显式放行
+allowBuilds:
+  esbuild: true
