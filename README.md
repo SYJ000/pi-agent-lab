@@ -1,6 +1,6 @@
 # coding-agent
 
-AI Coding Agent 产品雏形 —— 从 CLI demo 演进而来的完整项目（TypeScript monorepo）。
+AI Coding Agent 产品雏形 —— 从 PI agent 学习而来的独立项目（TypeScript monorepo）。
 
 一个 Agent 在循环中自主思考、调用工具（bash / read / write / grep / edit / find / ls）、完成任务并汇报，全程以事件流对外呈现，可被 TUI、Web、API 任意一端消费。
 
