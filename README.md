@@ -28,7 +28,11 @@ pnpm dev:cli                       # 依赖本地 LLM 网关（默认 http://loc
 # 方式二：服务化（Agent Host）
 pnpm dev:host                      # http://127.0.0.1:4100
 
-# 方式三：经 FastAPI 网关访问 Host（P1.5）
+# 方式三：Web UI（P2）
+pnpm dev:host          # 先起 Agent Host
+cd apps/web && pnpm dev  # 浏览器打开 http://localhost:5173
+
+# 方式四：经 FastAPI 网关访问 Host（P1.5）
 cd apps/backend
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
@@ -60,9 +64,10 @@ python -m venv .venv
 ## 测试
 
 ```bash
-pnpm typecheck && pnpm test    # TS 全仓：strict 类型 + 24 个单测/集成测试
+pnpm typecheck && pnpm test    # TS 全仓：strict 类型 + 34 个单测/集成测试
 pnpm lint                      # eslint（flat config）
 cd apps/backend && .venv\Scripts\python -m pytest   # 网关 6 个测试
+cd apps/web && pnpm build      # Web 生产构建验证
 ```
 
 Host 集成测试用 **mock LLM 驱动完整链路**（不依赖本地模型，CI 可跑）：
@@ -84,6 +89,6 @@ Host 集成测试用 **mock LLM 驱动完整链路**（不依赖本地模型，C
 | P0 monorepo + runtime/cli 迁移 | ✅ 完成 |
 | P1 event persistence + Agent Host + SSE | ✅ 完成 |
 | P1.5 FastAPI gateway（SSE 透传） | ✅ 完成 |
-| P2 Web UI（React + Vite + Tailwind + shadcn/ui + Zustand + SSE） | 待开始 |
+| P2 Web UI（React + Vite + Tailwind + shadcn/ui + Zustand + SSE；含 RawEventViewer/审批弹窗/时间线/Diff/Terminal/文件树） | ✅ 完成 |
 | P3 能力增强（Planning / MCP / 权限模型 / FastAPI 网关用途扩展） | 待开始 |
 | P4 工程优化（CI / docker-compose / 文档 / 打包） | 待开始 |

@@ -3,7 +3,9 @@
  * 全部端点无状态（状态都在 SessionRegistry / SessionRuntime），仅做参数校验与分发。
  */
 import type { FastifyInstance } from 'fastify';
+import { readWorkspaceTree } from '@coding-agent/runtime';
 import type { SessionRegistry } from './session-registry';
+import type { HostConfig } from './config';
 
 const chatBodySchema = {
   type: 'object',
@@ -23,8 +25,14 @@ const confirmBodySchema = {
   properties: { approved: { type: 'boolean' }, reason: { type: 'string' } },
 } as const;
 
-export function registerREST(app: FastifyInstance, registry: SessionRegistry): void {
+export function registerREST(app: FastifyInstance, registry: SessionRegistry, config: HostConfig): void {
   app.get('/api/v1/health', async () => ({ status: 'ok' }));
+
+  app.get('/api/v1/sessions/:id/workspace/tree', async (req, reply) => {
+    const rt = await registry.get((req.params as { id: string }).id);
+    if (!rt) return reply.code(404).send({ error: 'session not found' });
+    return readWorkspaceTree(config.workspaceRoot);
+  });
 
   app.post('/api/v1/sessions', async (_req, reply) => {
     const rt = await registry.create();

@@ -16,3 +16,13 @@ export interface WorkspaceContext {
    */
   assertInside(absPath: string): void;
 }
+
+/** workspace 目录树的只读视图（Web File Explorer 数据源） */
+export interface WorkspaceTreeNode {
+  /** 相对 workspace 根；目录以 / 结尾，根为 / */
+  path: string;
+  name: string;
+  type: 'file' | 'dir';
+  size?: number;
+  children?: WorkspaceTreeNode[];
+}

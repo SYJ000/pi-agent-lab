@@ -22,7 +22,7 @@ export function buildApp(deps: HostDeps) {
   const sessions = new SessionManager(deps.config.sessionsDir);
   const registry = new SessionRegistry(deps.config, sessions, deps.llmClient);
 
-  registerREST(app, registry);
+  registerREST(app, registry, deps.config);
   registerSSE(app, registry);
 
   return app;

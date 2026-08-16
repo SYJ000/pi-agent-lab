@@ -8,6 +8,8 @@ export interface HostConfig {
   host: string;
   port: number;
   sessionsDir: string;
+  /** Agent 可操作的文件根（P2 仅用于只读浏览器），P3 作为沙箱根 */
+  workspaceRoot: string;
   llm: {
     baseUrl: string;
     apiKey: string;
@@ -27,6 +29,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     host: env.HOST || '127.0.0.1',
     port: Number(env.PORT || 4100),
     sessionsDir: env.SESSIONS_DIR || './sessions',
+    workspaceRoot: env.WORKSPACE_ROOT || process.cwd(),
     llm: {
       baseUrl: env.LLM_BASE_URL || 'http://localhost:30001',
       apiKey: env.OPENAI_API_KEY || '',

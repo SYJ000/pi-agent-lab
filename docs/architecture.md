@@ -54,13 +54,16 @@ GET /api/v1/sessions/:id/events
 | `POST /api/v1/sessions/{id}/steer` | 中途改指令 `{input}`；非 streaming → 409 |
 | `POST /api/v1/sessions/{id}/abort` | 中断 run + 取消挂起审批 → 202 |
 | `POST /api/v1/sessions/{id}/tool-calls/{tid}/confirm` | 审批响应 `{approved, reason?}` → 202；无挂起项 → 404 |
-| `GET /api/v1/sessions/{id}/events` | **SSE**：`id: seq` + 命名事件 + `retry: 3000` 心跳注释帧 |
+| `GET /api/v1/sessions/{id}/events` | **SSE**：`id: seq` + 命名事件 + `retry: 3000` 心跳注释帧；`?since=N` 为一次性回放模式（回放完即关闭，Web 挂载补历史用） |
 | `GET /api/v1/sessions/{id}/messages` | 历史消息 `{messages, lastSeq}` |
 | `GET /api/v1/sessions/{id}/tools` | 工具只读视图 `[{name, description, enabled}]` |
 | `POST /api/v1/sessions/{id}/tools/{name}/toggle` | 启用/禁用工具 |
+| `GET /api/v1/sessions/{id}/workspace/tree` | workspace 只读目录树（File Explorer 数据源，WORKSPACE_ROOT 可配） |
 | `GET /api/v1/health` | Host 存活 |
 
 网关自身：`GET /health`（本地）；`/api/v1/*` 全部转发。
+
+**契约注意**：无请求体的命令（`POST /sessions`、`POST /abort`、`POST /tools/{name}/toggle`）**不要携带 `Content-Type: application/json`**——Fastify 对"JSON 头 + 空 body"直接回 400（`FST_ERR_CTP_EMPTY_JSON_BODY`）。网关透传时同样适用。
 
 ## 4. 工具审批流
 
@@ -80,32 +83,32 @@ LLM 产出 bash → Executor.beforeToolCall
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | monorepo（pnpm workspace）+ contracts + runtime 迁移与 4 项重构 + cli 迁移 | ✅ |
-| P1 | 事件日志化（seq/journal）+ Agent Host（registry/bridge/SSE/REST/approval）+ 7 个集成测试 | ✅ |
+| P1 | 事件日志化（seq/journal）+ Agent Host（registry/bridge/SSE/REST/approval）+ 9 个集成测试 | ✅ |
 | P1.5 | FastAPI 网关：薄代理 + SSE StreamingResponse 透传 + 6 个测试 | ✅ |
-| P2 | Web UI：React 18 + Vite + Tailwind + shadcn/ui + Zustand + SSE client（设计见 §6） | 待开始 |
+| P2 | Web UI（实现见 §6）：脚手架 + 数据层（api/sse/store/derive + 8 单测）+ 组件与页面 + `?since=` 回放与 workspace tree | ✅ |
 | P3 | Planning loop、MCP、workspace 沙箱（WorkspaceContext 已有接口）、上下文管理 | 待开始 |
 | P4 | CI、docker-compose、文档、打包、成本统计 | 待开始 |
 
-## 6. Phase 2 Web UI 设计（已定稿）
+## 6. Phase 2 Web UI（已实现）
 
-**栈**：React 18 + TS + Vite · Tailwind v4 + shadcn/ui（源码入库可改）· Zustand · 原生 EventSource 封装 · react-router · `diff`（diff viewer）· react-markdown。不引入 xterm.js（bash 输出以折叠卡片展示）。
+**栈**：React 19 + TS + Vite 8 · Tailwind v4 + shadcn/ui（源码入库可改，registry 拉取脚本 `apps/web/scripts/fetch-shadcn.mjs`）· Zustand 5 · 原生 EventSource 封装 · react-router 7 · `diff` · react-markdown。不引入 xterm.js（bash 输出以折叠卡片展示）。
 
-**页面**：`/` 会话列表（Sidebar）→ `/sessions/:id` 工作台（左 ChatPanel + 右 Inspector）。
+**页面**：`/` 会话概览 → `/sessions/:id` 工作台（SessionNav 侧栏 + 左 ChatPanel + 右 Inspector 面板）。
 
 **组件**（shadcn 提供样式基座，本项目自研逻辑）：
 
 | 组件 | 事件驱动 |
 |---|---|
-| `AgentStatusBadge` | `agent_start` / `agent_end` |
-| `TraceTimeline` | `turn_start` / `turn_end` / `agent_*` |
-| `ToolExecutionCard` | `tool_execution_start/update/end`（状态机：等待→执行中→成功/失败/被拦截） |
-| `ToolConfirmDialog` | `tool_confirmation_required` → confirm 端点 |
-| `DiffViewer` | edit/write 工具结果（`diff` 两栏） |
-| `TerminalOutput` | bash 结果（mono 着色，可折叠） |
-| `WorkspaceTree` | P2 新增只读 `/api/v1/workspace/tree` |
-| **`RawEventViewer`** | 每枚 `StreamEvent` 原样呈现（时间线模式），直观展示 event-driven 架构 —— 展示"SSE 是唯一写入源"的教育组件 |
+| `StatusBadge` | `agent_start` / `agent_end` / 连接状态（含断开自动重连提示） |
+| `TraceTimeline` | `turn_start` / `turn_end` / 每 turn 工具数 / assistant 产出预览 |
+| `ToolCard` | `tool_execution_start/update/end` + `tool_confirmation_required`（状态机：等待确认→执行中→成功/失败/已拦截） |
+| `ConfirmDialog` | 最新未决的 `tool_confirmation_required` → confirm 端点（处置后自动消失） |
+| `DiffViewer` | edit（oldText→newText）/ write（新建文件）工具结果，`diff` 两栏 |
+| `TerminalOutput` | bash 结果（命令提示符 + mono 着色，可折叠） |
+| `WorkspaceTree` | `GET /api/v1/sessions/{id}/workspace/tree` 只读树；write/edit 结束后自动刷新 |
+| **`RawEventViewer`** | 每枚 `StreamEvent` 原样呈现 + 按类型过滤计数 —— 直接展示"SSE 是唯一写入源"的事件驱动架构 |
 
-**数据流**：挂载 → `GET /messages`（初始历史 + lastSeq）→ `EventSource` + `Last-Event-ID` → 每帧 `{sessionId, seq, ts, event}` 按 seq 幂等入 store → selector 派生 messages/toolCards/agentStatus；用户动作一律 REST（chat/steer/abort/confirm）。
+**数据流**（与 §2 契约一致）：挂载 → `GET session state` → `?since=0` 一次性回放补齐全量历史 → `EventSource` 实时订阅（断线自动带 `Last-Event-ID` 重连）→ 每帧按 seq 幂等入 store → useMemo 派生 chatItems/turns/toolCards/agentStatus；用户动作一律 REST（chat/steer/abort/confirm）。前端无状态副本：刷新页面 = 回放开头重建。
 
 ## 7. 决策记录
 

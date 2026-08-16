@@ -17,7 +17,7 @@ function formatSSE(se: StreamEvent): string {
 }
 
 export function registerSSE(app: FastifyInstance, registry: SessionRegistry): void {
-  app.get('/api/v1/sessions/:id/events', async (req, reply) => {
+  app.get<{ Querystring: { since?: string } }>('/api/v1/sessions/:id/events', async (req, reply) => {
     const { id } = req.params as { id: string };
     const rt = await registry.get(id);
     if (!rt) {
@@ -33,18 +33,27 @@ export function registerSSE(app: FastifyInstance, registry: SessionRegistry): vo
       'X-Accel-Buffering': 'no',
     });
 
-    // 1. 断线续传：从 Last-Event-ID 之后回放
+    // 1. 回放：Last-Event-ID（断线续传）或 ?since=（一次性补齐历史）
     const lastIdHeader = req.headers['last-event-id'];
-    const lastId = typeof lastIdHeader === 'string' ? (Number.parseInt(lastIdHeader, 10) || 0) : 0;
+    const fromHeader = typeof lastIdHeader === 'string' ? (Number.parseInt(lastIdHeader, 10) || 0) : 0;
+    const since = req.query.since !== undefined ? (Number.parseInt(req.query.since, 10) || 0) : undefined;
+    const from = since ?? fromHeader;
+
     raw.write('retry: 3000\n\n');
-    for (const se of await rt.replayAfter(lastId)) {
+    for (const se of await rt.replayAfter(from)) {
       raw.write(formatSSE(se));
     }
 
-    // 2. 实时事件
+    // 2. 一次性回放模式（Web 挂载时补齐历史）：回放完即关闭
+    if (since !== undefined) {
+      raw.end();
+      return;
+    }
+
+    // 3. 实时事件
     const unsubscribe = rt.subscribe((se) => raw.write(formatSSE(se)));
 
-    // 3. 心跳
+    // 4. 心跳
     const heartbeat = setInterval(() => {
       raw.write(': ping\n\n');
     }, HEARTBEAT_MS);

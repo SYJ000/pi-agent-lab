@@ -3,7 +3,15 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/sessions/**', 'apps/backend/**'] },
+  {
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/sessions/**',
+      'apps/backend/**',
+      'apps/web/scripts/**', // Node 一次性引导脚本（shadcn registry 拉取）
+    ],
+  },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {

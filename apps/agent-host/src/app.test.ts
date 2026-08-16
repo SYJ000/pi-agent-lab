@@ -3,7 +3,7 @@
  * REST 命令 + SSE 实时流 + Last-Event-ID 日志回放 + 审批流 + abort。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtemp, rm, readdir } from 'fs/promises';
+import { mkdtemp, rm, readdir, mkdir, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import type { FastifyInstance } from 'fastify';
@@ -21,6 +21,7 @@ function testConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     host: '127.0.0.1',
     port: 0,
     sessionsDir: dir,
+    workspaceRoot: dir,
     llm: { baseUrl: 'http://unused', apiKey: '', model: 'test-model' },
     maxTurns: 20,
     approvalTimeoutMs: 5_000,
@@ -378,6 +379,61 @@ describe('Agent Host', () => {
     } finally {
       await app2.close();
       await rm(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it('?since= 一次性回放：补完历史后自动关闭', async () => {
+    const id = await createSession();
+    const run = collectUntil(
+      `${baseUrl}/api/v1/sessions/${id}/events`,
+      {},
+      (f) => f.event === 'agent_end'
+    );
+    await fetch(`${baseUrl}/api/v1/sessions/${id}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'replay me' }),
+    });
+    const events = await run;
+    const agentStartSeq = events.find((f) => f.event === 'agent_start')!.data.seq;
+
+    // 一次性回放：连接应在回放完日志后主动关闭（而非挂起）
+    const res = await fetch(`${baseUrl}/api/v1/sessions/${id}/events?since=${agentStartSeq}`);
+    const text = await res.text();
+    expect(res.headers.get('content-type') ?? '').toContain('text/event-stream');
+    const frames = text + '\n\n';
+    const parsed = [...frames.matchAll(/event: ([a-z_]+)\n/g)].map((m) => m[1]);
+    expect(parsed.some((t) => t === 'agent_start')).toBe(false);
+    expect(parsed.some((t) => t === 'agent_end')).toBe(true);
+  });
+
+  it('workspace tree：只读目录树', async () => {
+    const wsDir = await mkdtemp(join(tmpdir(), 'host-ws-'));
+    await writeFile(join(wsDir, 'a.txt'), 'hello', 'utf-8');
+    await mkdir(join(wsDir, 'src'), { recursive: true });
+    await writeFile(join(wsDir, 'src', 'main.ts'), 'export {}', 'utf-8');
+
+    const app2 = buildApp({ config: testConfig({ sessionsDir: dir, workspaceRoot: wsDir }) });
+    await app2.listen({ host: '127.0.0.1', port: 0 });
+    const addr2 = app2.server.address();
+    const url2 = `http://127.0.0.1:${typeof addr2 === 'object' && addr2 ? addr2.port : 0}`;
+
+    try {
+      const id = await (await fetch(`${url2}/api/v1/sessions`, { method: 'POST' })).json();
+      const tree = await (await fetch(`${url2}/api/v1/sessions/${id.id}/workspace/tree`)).json();
+      const names: string[] = [];
+      const walk = (n: { name: string; children?: unknown[] }) => {
+        names.push(n.name);
+        for (const c of n.children ?? []) walk(c as { name: string; children?: unknown[] });
+      };
+      walk(tree);
+      expect(names).toContain('a.txt');
+      expect(names).toContain('src');
+      expect(names).toContain('main.ts');
+      expect(tree.path).toBe('/');
+    } finally {
+      await app2.close();
+      await rm(wsDir, { recursive: true, force: true });
     }
   });
 
