@@ -5,7 +5,7 @@
  * Host 对 runtime 的一切操作都通过 Agent 公共 API，不触碰其内部。
  */
 import type { Tool, ToolCall, SessionState } from '@coding-agent/contracts';
-import { createAgent, EventBus, type Agent, type AgentRuntimeConfig, type SessionStorage } from '@coding-agent/runtime';
+import { createAgent, DEFAULT_TOOLS, EventBus, type Agent, type AgentRuntimeConfig, type SessionStorage } from '@coding-agent/runtime';
 import { ApprovalStore } from './approvals';
 import { EventBridge } from './event-bridge';
 import type { HostConfig } from './config';
@@ -16,6 +16,8 @@ export interface SessionRuntimeOptions {
   config: HostConfig;
   /** 测试注入 LLM 客户端（默认用 providers 客户端） */
   llmClient?: AgentRuntimeConfig['callLLM'];
+  /** MCP 工具（进程级共享，缺省时不注册） */
+  mcpTools?: Tool[];
 }
 
 export class SessionRuntime {
@@ -33,6 +35,7 @@ export class SessionRuntime {
     this.config = options.config;
     this.storage = options.storage;
     this.bus = new EventBus();
+    const mcpTools = options.mcpTools ?? [];
     this.agent = createAgent(
       {
         model: options.config.llm.model,
@@ -41,6 +44,7 @@ export class SessionRuntime {
         systemPrompt: options.config.systemPrompt,
         maxTurns: options.config.maxTurns,
         toolStrategy: 'sequential',
+        tools: mcpTools.length > 0 ? [...DEFAULT_TOOLS, ...mcpTools] : undefined,
         beforeToolCall: this.beforeToolCall.bind(this),
         callLLM: options.llmClient,
       },

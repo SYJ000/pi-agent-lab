@@ -33,3 +33,11 @@ export { findTool } from './tools/find';
 export { lsTool } from './tools/ls';
 export { finishTool } from './tools/finish_task';
 export { readWorkspaceTree, type WorkspaceTreeOptions } from './workspace-tree';
+export {
+  loadMcpTools,
+  loadMcpConfig,
+  McpConnection,
+  type McpToolsResult,
+  type McpServerConfig,
+  type McpToolDef,
+} from './mcp';

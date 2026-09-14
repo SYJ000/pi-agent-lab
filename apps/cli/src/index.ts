@@ -2,13 +2,15 @@
  * CLI 入口 —— Runtime 的 TUI 消费者。
  * 配置全部来自环境变量（与 Agent Host 同一套 env 契约）。
  */
-import { SessionManager, createAgent } from '@coding-agent/runtime';
+import { SessionManager, createAgent, loadMcpTools, DEFAULT_TOOLS } from '@coding-agent/runtime';
 import { App } from './tui/app';
 
 async function main() {
   const sessionManager = new SessionManager('./sessions');
   const sessions = await sessionManager.list();
   const storage = sessions.length > 0 ? await sessionManager.open(sessions[0].id) : await sessionManager.create();
+
+  const { tools: mcpTools } = await loadMcpTools();
 
   const agent = createAgent(
     {
@@ -17,6 +19,7 @@ async function main() {
       baseUrl: process.env.LLM_BASE_URL || 'http://localhost:30001',
       maxTurns: 20,
       toolStrategy: 'sequential',
+      tools: [...DEFAULT_TOOLS, ...mcpTools],
     },
     storage
   );

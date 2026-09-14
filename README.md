@@ -2,7 +2,7 @@
 
 AI Coding Agent 产品雏形 —— 从 PI agent 学习而来的独立项目（TypeScript monorepo）。
 
-一个 Agent 在循环中自主思考、调用工具（bash / read / write / grep / edit / find / ls）、完成任务并汇报，全程以事件流对外呈现，可被 TUI、Web、API 任意一端捕获。
+一个 Agent 在循环中自主思考、调用工具（bash / read / write / grep / edit / find / ls）、完成任务并汇报，全程以事件流对外呈现，可被 TUI、Web、API 任意一端捕获。工具集可通过 **MCP** 接入任意外部 server 扩展。
 
 ```
 React Web UI  (Phase 2)
@@ -48,6 +48,7 @@ python -m venv .venv
 | `OPENAI_API_KEY` | 空 | API Key（本地网关通常可为空） |
 | `PORT` / `HOST` | `4100` / `127.0.0.1` | Agent Host |
 | `SESSIONS_DIR` | `./sessions` | 会话日志（JSONL，事件+消息全序） |
+| `MCP_CONFIG` | `./mcp.json` | MCP server 配置路径（见下节） |
 | `APPROVAL_TIMEOUT_MS` | `60000` | 工具审批超时，超时默认拒绝 |
 | `GATEWAY_PORT` / `AGENT_HOST_BASE_URL` | `8000` / `http://127.0.0.1:4100` | FastAPI 网关 |
 
@@ -58,8 +59,40 @@ python -m venv .venv
 | `apps/cli` | TUI 消费者（`tsx src/index.ts`），经典终端体验 |
 | `apps/agent-host` | Agent Runtime Host：SessionRegistry（生命周期）、SessionRuntime、EventBridge（日志+扇出）、SSE Adapter、REST Command Adapter、ApprovalStore |
 | `apps/backend` | FastAPI 网关：`/api/v1/*` 薄代理 + `/events` SSE 流式透传；**禁止任何 agent 业务逻辑** |
-| `packages/runtime` | 核心资产：Agent ReAct 循环、EventBus、ToolExecutor/Manager、SessionStorage（事件日志）、8 个工具、LLM provider |
+| `packages/runtime` | 核心资产：Agent ReAct 循环、EventBus、ToolExecutor/Manager、SessionStorage（事件日志）、8 个内置工具、MCP adapter、LLM provider |
 | `packages/contracts` | 三端共享类型契约：事件/消息/工具/WorkspaceContext/会话 DTO/StreamEvent 包络 |
+
+## MCP 接入
+
+Runtime 内置 MCP（Model Context Protocol）adapter：启动时自动连接配置的 MCP server，把其工具注册为**普通本地工具**（命名 `mcp__<server>__<tool>`），与内置工具走同一条执行通路 —— 事件流、审批（`beforeToolCall`）、abort 全部复用，CLI / Web / API 三端开箱即见。
+
+在项目根目录创建 `mcp.json`（格式兼容 Claude Desktop / Cursor，可直接复用已有配置）：
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "E:\\workspace"]
+    },
+    "remote-example": {
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+| 字段 | 传输 | 说明 |
+|---|---|---|
+| `command` / `args` / `env` | stdio | spawn 子进程通信；npm 生态的 server 用 `npx` 即可 |
+| `url` / `headers` | remote | 先尝试 StreamableHTTP，失败自动回退 SSE（兼容旧 server） |
+
+- **容错**：单个 server 连接/发现失败只 warn 跳过，不影响其余 server 与程序启动
+- **配置位置**：默认 `./mcp.json`，可用 `MCP_CONFIG` 指定；`mcp.json` 已进 `.gitignore`（可能含 token）
+- **命名约束**：`mcp__<server>__<tool>`，超长截断至 64 字符（LLM 工具名限制）
+- **错误约定**：MCP 返回 `isError` 转换为 `Error: ...` 文本，与内置工具一致
+- 基于官方 SDK v2（`@modelcontextprotocol/client`）；Agent Host 收到 SIGINT/SIGTERM 时优雅关闭全部连接
 
 ## 测试
 
@@ -90,5 +123,6 @@ Host 集成测试用 **mock LLM 驱动完整链路**（不依赖本地模型，C
 | P1 event persistence + Agent Host + SSE | ✅ 完成 |
 | P1.5 FastAPI gateway（SSE 透传） | ✅ 完成 |
 | P2 Web UI（React + Vite + Tailwind + shadcn/ui + Zustand + SSE；含 RawEventViewer/审批弹窗/时间线/Diff/Terminal/文件树） | ✅ 完成 |
-| P3 能力增强（Planning / MCP / 权限模型 / FastAPI 网关用途扩展） | 待开始 |
+| P3a MCP server 接入（`mcp.json` → 工具自动注册，stdio + StreamableHTTP/SSE） | ✅ 完成 |
+| P3b 能力增强（Planning / 权限模型 / FastAPI 网关用途扩展） | 待开始 |
 | P4 工程优化（CI / docker-compose / 文档 / 打包） | 待开始 |

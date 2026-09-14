@@ -5,7 +5,7 @@
  * - LRU 上限兜底，防止长时间运行泄漏实例
  * - create/remove 与 SessionManager（磁盘）对齐
  */
-import type { SessionSummary } from '@coding-agent/contracts';
+import type { SessionSummary, Tool } from '@coding-agent/contracts';
 import { SessionManager } from '@coding-agent/runtime';
 import type { SessionStorage } from '@coding-agent/runtime';
 import type { AgentRuntimeConfig } from '@coding-agent/runtime';
@@ -15,7 +15,12 @@ import type { HostConfig } from './config';
 export class SessionRegistry {
   private runtimes = new Map<string, SessionRuntime>();
 
-  constructor(private config: HostConfig, private sessions: SessionManager, private llmClient?: AgentRuntimeConfig['callLLM']) {}
+  constructor(
+    private config: HostConfig,
+    private sessions: SessionManager,
+    private llmClient?: AgentRuntimeConfig['callLLM'],
+    private mcpTools: Tool[] = []
+  ) {}
 
   async create(): Promise<SessionRuntime> {
     this.evictIfNeeded();
@@ -60,6 +65,7 @@ export class SessionRegistry {
       storage,
       config: this.config,
       llmClient: this.llmClient,
+      mcpTools: this.mcpTools,
     });
     this.runtimes.set(storage.id, rt);
     return rt;

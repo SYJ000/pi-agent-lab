@@ -9,6 +9,9 @@ build/
 sessions/
 *.log
 
+# MCP server 配置（可能含 API token）
+mcp.json
+
 # python
 .venv/
 __pycache__/
@@ -19,3 +22,4 @@ __pycache__/
 coverage/
 *.tsbuildinfo
 .DS_Store
+.codegraph/
