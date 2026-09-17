@@ -5,7 +5,15 @@
  * Host 对 runtime 的一切操作都通过 Agent 公共 API，不触碰其内部。
  */
 import type { Tool, ToolCall, SessionState } from '@coding-agent/contracts';
-import { createAgent, DEFAULT_TOOLS, EventBus, type Agent, type AgentRuntimeConfig, type SessionStorage } from '@coding-agent/runtime';
+import {
+  createAgent,
+  DEFAULT_TOOLS,
+  EventBus,
+  type Agent,
+  type AgentRuntimeConfig,
+  type PlanApprovalRequest,
+  type SessionStorage,
+} from '@coding-agent/runtime';
 import { ApprovalStore } from './approvals';
 import { EventBridge } from './event-bridge';
 import type { HostConfig } from './config';
@@ -45,7 +53,9 @@ export class SessionRuntime {
         maxTurns: options.config.maxTurns,
         toolStrategy: 'sequential',
         tools: mcpTools.length > 0 ? [...DEFAULT_TOOLS, ...mcpTools] : undefined,
+        planMode: options.config.planMode,
         beforeToolCall: this.beforeToolCall.bind(this),
+        beforePlanExecute: this.beforePlanExecute.bind(this),
         callLLM: options.llmClient,
       },
       this.storage,
@@ -77,6 +87,15 @@ export class SessionRuntime {
       return { block: true, reason: decision.reason ?? 'rejected by user' };
     }
     return undefined;
+  }
+
+  /**
+   * 计划审批 hook：计划首次创建时等待外部决定。
+   * plan_confirmation_required 事件已由 Agent 发出（await 本 hook 之前）；
+   * 审批结果经现有 confirm 端点 → approvals.resolve(planId) 提交。
+   */
+  private async beforePlanExecute(req: PlanApprovalRequest): Promise<{ approved: boolean; reason?: string }> {
+    return this.approvals.request(req.planId, this.config.approvalTimeoutMs);
   }
 
   // 便捷分发：透传 Agent/EventBridge 公共接口

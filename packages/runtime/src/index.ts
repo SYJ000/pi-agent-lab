@@ -5,7 +5,7 @@
  */
 export * from '@coding-agent/contracts';
 
-export { Agent, type AgentConfig, type AgentState } from './core/agent';
+export { Agent, type AgentConfig, type AgentState, type PlanMode, type PlanApprovalRequest } from './core/agent';
 export { EventBus } from './core/event-bus';
 export { ToolExecutor, type ToolExecutorOptions, type ToolExecutionStrategy } from './core/tool-executor';
 export { ToolManager } from './core/tool-manager';
@@ -22,6 +22,7 @@ export {
   createAgent,
   DEFAULT_SYSTEM_PROMPT,
   DEFAULT_TOOLS,
+  PLAN_GUIDANCE,
   type AgentRuntimeConfig,
 } from './agent-factory';
 export { bashTool } from './tools/bash';
@@ -32,6 +33,7 @@ export { editTool } from './tools/edit';
 export { findTool } from './tools/find';
 export { lsTool } from './tools/ls';
 export { finishTool } from './tools/finish_task';
+export { updatePlanTool } from './tools/update_plan';
 export { readWorkspaceTree, type WorkspaceTreeOptions } from './workspace-tree';
 export {
   loadMcpTools,

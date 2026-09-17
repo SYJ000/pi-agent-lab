@@ -7,6 +7,7 @@
 
 import type { AssistantMessage, ToolResult } from './message';
 import type { ToolCall } from './tool';
+import type { Plan } from './plan';
 
 export type EventType =
   | 'agent_start'
@@ -19,7 +20,9 @@ export type EventType =
   | 'tool_execution_start'
   | 'tool_execution_update'
   | 'tool_execution_end'
-  | 'tool_confirmation_required';
+  | 'tool_confirmation_required'
+  | 'plan_updated'
+  | 'plan_confirmation_required';
 
 /** 全部事件类型（用于全量订阅） */
 export const AGENT_EVENT_TYPES: readonly EventType[] = [
@@ -34,6 +37,8 @@ export const AGENT_EVENT_TYPES: readonly EventType[] = [
   'tool_execution_update',
   'tool_execution_end',
   'tool_confirmation_required',
+  'plan_updated',
+  'plan_confirmation_required',
 ];
 
 // ===== 消息相关事件 =====
@@ -110,6 +115,20 @@ export interface ToolConfirmationRequiredEvent {
   args: unknown;
 }
 
+// ===== 计划事件 =====
+/** 计划产生/更新（全量快照：取事件流中最后一个即为当前计划） */
+export interface PlanUpdatedEvent {
+  type: 'plan_updated';
+  plan: Plan;
+}
+
+/** 计划首次创建待审批（planId 用于外部 resolve，与工具审批共用 id 空间） */
+export interface PlanConfirmationRequiredEvent {
+  type: 'plan_confirmation_required';
+  planId: string;
+  plan: Plan;
+}
+
 // ===== 联合类型 =====
 export type AgentEvent =
   | AgentStartEvent
@@ -122,4 +141,6 @@ export type AgentEvent =
   | ToolExecutionStartEvent
   | ToolExecutionUpdateEvent
   | ToolExecutionEndEvent
-  | ToolConfirmationRequiredEvent;
+  | ToolConfirmationRequiredEvent
+  | PlanUpdatedEvent
+  | PlanConfirmationRequiredEvent;

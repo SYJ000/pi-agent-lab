@@ -27,6 +27,7 @@ function testConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     approvalTimeoutMs: 5_000,
     maxSessions: 10,
     approvalPolicy: (tc) => tc.name === 'bash',
+    planMode: 'auto',
     ...overrides,
   };
 }
@@ -328,6 +329,77 @@ describe('Agent Host', () => {
       expect(order.indexOf('tool_confirmation_required')).toBeLessThan(order.indexOf('tool_execution_start'));
       expect(order.indexOf('tool_execution_start')).toBeLessThan(order.indexOf('tool_execution_end'));
       expect(order.indexOf('tool_execution_end')).toBeLessThan(order.indexOf('agent_end'));
+    } finally {
+      await app2.close();
+      await rm(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it('plan 审批链路：plan_confirmation_required → confirm → plan_updated → agent_end', async () => {
+    const dir2 = await mkdtemp(join(tmpdir(), 'host-plan-'));
+    const script = [
+      {
+        content: 'planning',
+        toolCalls: [
+          toolCall('update_plan', {
+            steps: [{ id: '1', title: 'step one', status: 'in_progress' }],
+          }),
+        ],
+      },
+      { content: 'done', toolCalls: [] },
+    ];
+    const app2 = buildApp({ config: testConfig({ sessionsDir: dir2 }), llmClient: createMockLLM(script) });
+    await app2.listen({ host: '127.0.0.1', port: 0 });
+    const addr = app2.server.address();
+    const url = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+
+    try {
+      const id = await (await fetch(`${url}/api/v1/sessions`, { method: 'POST' })).json();
+
+      const stream = collectUntil(
+        `${url}/api/v1/sessions/${id.id}/events`,
+        {},
+        (f) => f.event === 'plan_confirmation_required'
+      );
+      const chat = await fetch(`${url}/api/v1/sessions/${id.id}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'do multi-step task' }),
+      });
+      expect(chat.status).toBe(202);
+
+      const frames = await stream;
+      const planEv = frames[frames.length - 1]!.data.event as any;
+      expect(planEv.plan.steps).toHaveLength(1);
+      expect(planEv.plan.steps[0].title).toBe('step one');
+      // 审批前不应有 plan_updated（计划未应用）
+      expect(frames.some((f) => f.event === 'plan_updated')).toBe(false);
+
+      const confirm = await fetch(
+        `${url}/api/v1/sessions/${id.id}/tool-calls/${planEv.planId}/confirm`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approved: true }),
+        }
+      );
+      expect(confirm.status).toBe(202);
+
+      // 继续收集到 agent_end
+      const rest = await collectUntil(
+        `${url}/api/v1/sessions/${id.id}/events`,
+        {},
+        (f) => f.event === 'agent_end'
+      );
+      const all = frames.concat(rest);
+      const order = all.map((f) => f.event);
+      expect(order.indexOf('plan_confirmation_required')).toBeLessThan(order.indexOf('plan_updated'));
+      expect(order.indexOf('plan_updated')).toBeLessThan(order.indexOf('agent_end'));
+
+      // 事件全序持久化：回放可见完整链路
+      const replay = await (await fetch(`${url}/api/v1/sessions/${id.id}/events?since=0`)).text();
+      expect(replay).toContain('plan_confirmation_required');
+      expect(replay).toContain('plan_updated');
     } finally {
       await app2.close();
       await rm(dir2, { recursive: true, force: true });

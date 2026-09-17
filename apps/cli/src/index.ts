@@ -12,6 +12,9 @@ async function main() {
 
   const { tools: mcpTools } = await loadMcpTools();
 
+  const planMode =
+    process.env.PLAN_MODE === 'off' || process.env.PLAN_MODE === 'required' ? process.env.PLAN_MODE : 'auto';
+
   const agent = createAgent(
     {
       model: process.env.LLM_MODEL || 'qwen3.6-35B',
@@ -20,6 +23,7 @@ async function main() {
       maxTurns: 20,
       toolStrategy: 'sequential',
       tools: [...DEFAULT_TOOLS, ...mcpTools],
+      planMode,
     },
     storage
   );

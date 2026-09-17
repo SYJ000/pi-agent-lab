@@ -12,9 +12,11 @@ import { useAgentStore } from '@/store/useAgentStore';
 import {
   buildChatItems,
   deriveAgentStatus,
+  derivePlan,
   deriveToolCards,
   deriveTurns,
   findPendingConfirmation,
+  findPendingPlanConfirmation,
 } from '@/lib/derive';
 import { SessionNav } from '@/components/SessionNav';
 import { ChatPanel } from '@/components/ChatPanel';
@@ -22,6 +24,8 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { TraceTimeline } from '@/components/TraceTimeline';
 import { ToolList } from '@/components/ToolList';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { PlanPanel } from '@/components/PlanPanel';
+import { PlanApprovalDialog } from '@/components/PlanApprovalDialog';
 import { WorkspaceTree } from '@/components/WorkspaceTree';
 import { RawEventViewer } from '@/components/RawEventViewer';
 import { Separator } from '@/components/ui/separator';
@@ -95,6 +99,8 @@ export function SessionPage() {
   const cards = useMemo(() => deriveToolCards(events), [events]);
   const { status, lastOutput } = useMemo(() => deriveAgentStatus(events), [events]);
   const pending = useMemo(() => findPendingConfirmation(events) ?? null, [events]);
+  const plan = useMemo(() => derivePlan(events), [events]);
+  const pendingPlan = useMemo(() => findPendingPlanConfirmation(events) ?? null, [events]);
 
   const working = status === 'working';
 
@@ -110,6 +116,15 @@ export function SessionPage() {
     if (!pending) return;
     try {
       await api.confirmToolCall(sessionId, pending.toolCallId, approved);
+    } catch {
+      // 超时等场景已由服务端拒绝，忽略
+    }
+  };
+
+  const resolvePlanConfirm = async (approved: boolean, reason?: string) => {
+    if (!pendingPlan) return;
+    try {
+      await api.confirmToolCall(sessionId, pendingPlan.planId, approved, reason);
     } catch {
       // 超时等场景已由服务端拒绝，忽略
     }
@@ -135,6 +150,7 @@ export function SessionPage() {
           </div>
           <Separator />
           <div className="flex flex-col gap-3 p-3">
+            <PlanPanel plan={plan} />
             <TraceTimeline turns={turns} />
             <ToolList cards={cards} onConfirm={(_id, approved) => void resolveConfirm(approved)} />
             <WorkspaceTree
@@ -147,6 +163,10 @@ export function SessionPage() {
       </main>
 
       <ConfirmDialog pending={pending} onResolve={(approved) => void resolveConfirm(approved)} />
+      <PlanApprovalDialog
+        pending={pendingPlan}
+        onResolve={(approved, reason) => void resolvePlanConfirm(approved, reason)}
+      />
     </div>
   );
 }

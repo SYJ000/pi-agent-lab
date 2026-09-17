@@ -6,6 +6,8 @@ import type {
   AgentEndEvent,
   MessageEndEvent,
   MessageUpdateEvent,
+  Plan,
+  PlanConfirmationRequiredEvent,
   StreamEvent,
   ToolConfirmationRequiredEvent,
   ToolExecutionEndEvent,
@@ -192,4 +194,34 @@ export function countEventTypes(events: StreamEvent[]): Record<string, number> {
     counts[event.type] = (counts[event.type] ?? 0) + 1;
   }
   return counts;
+}
+
+// ===== 计划面板 =====
+
+/** 当前计划：取事件流中最后一个 plan_updated（全量快照语义） */
+export function derivePlan(events: StreamEvent[]): Plan | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i]!.event;
+    if (ev.type === 'plan_updated') return ev.plan;
+  }
+  return undefined;
+}
+
+/**
+ * 当前待审批的计划（PlanApprovalDialog 用）。
+ * 续接判定：最后一个 plan_confirmation_required 之后若出现 plan_updated（已批准应用）
+ * 或 agent_end（本轮已结束：超时/拒绝后放弃或直接答复），视为已处置；
+ * 被拒后 LLM 修订重提会产生新的 confirmation，天然覆盖旧的。
+ */
+export function findPendingPlanConfirmation(events: StreamEvent[]): PlanConfirmationRequiredEvent | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i]!.event;
+    if (ev.type === 'plan_confirmation_required') {
+      const settled = events
+        .slice(i + 1)
+        .some(({ event }) => event.type === 'plan_updated' || event.type === 'agent_end');
+      if (!settled) return ev;
+    }
+  }
+  return undefined;
 }

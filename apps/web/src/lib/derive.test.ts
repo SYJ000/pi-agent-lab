@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type { AgentEvent, StreamEvent } from '@coding-agent/contracts';
-import { buildChatItems, deriveTurns, deriveToolCards, deriveAgentStatus } from './derive';
+import {
+  buildChatItems,
+  derivePlan,
+  deriveTurns,
+  deriveToolCards,
+  deriveAgentStatus,
+  findPendingPlanConfirmation,
+} from './derive';
 import { useAgentStore } from '../store/useAgentStore';
 
 function se(seq: number, event: AgentEvent): StreamEvent {
@@ -129,6 +136,54 @@ describe('derive', () => {
     );
     expect(done.status).toBe('idle');
     expect(done.lastOutput).toBe('over');
+  });
+
+  it('derivePlan：取最后一个 plan_updated 快照', () => {
+    expect(derivePlan(eventsOf([]))).toBeUndefined();
+    const plan = derivePlan(
+      eventsOf([
+        { type: 'plan_updated', plan: { steps: [{ id: '1', title: 'a', status: 'in_progress' }] } },
+        { type: 'plan_updated', plan: { steps: [{ id: '1', title: 'a', status: 'completed' }] } },
+      ])
+    );
+    expect(plan?.steps[0]!.status).toBe('completed');
+  });
+
+  it('findPendingPlanConfirmation：审批未决 → pending；批准/agent_end 后 → 收敛', () => {
+    const PLAN = { steps: [{ id: '1', title: 'a', status: 'pending' as const }] };
+
+    // 未决：confirmation 之后什么都没有
+    const waiting = findPendingPlanConfirmation(
+      eventsOf([{ type: 'plan_confirmation_required', planId: 'plan-1', plan: PLAN }])
+    );
+    expect(waiting?.planId).toBe('plan-1');
+
+    // 已批准：confirmation 后有 plan_updated
+    const approved = findPendingPlanConfirmation(
+      eventsOf([
+        { type: 'plan_confirmation_required', planId: 'plan-1', plan: PLAN },
+        { type: 'plan_updated', plan: PLAN },
+      ])
+    );
+    expect(approved).toBeUndefined();
+
+    // 拒绝后放弃（agent_end 收尾）：不再弹窗
+    const abandoned = findPendingPlanConfirmation(
+      eventsOf([
+        { type: 'plan_confirmation_required', planId: 'plan-1', plan: PLAN },
+        { type: 'agent_end', finalOutput: 'no plan needed', totalTurns: 2 },
+      ])
+    );
+    expect(abandoned).toBeUndefined();
+
+    // 拒绝后修订重提：取最新的 confirmation
+    const resubmitted = findPendingPlanConfirmation(
+      eventsOf([
+        { type: 'plan_confirmation_required', planId: 'plan-1', plan: PLAN },
+        { type: 'plan_confirmation_required', planId: 'plan-2', plan: PLAN },
+      ])
+    );
+    expect(resubmitted?.planId).toBe('plan-2');
   });
 });
 

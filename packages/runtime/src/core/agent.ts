@@ -1,9 +1,17 @@
 import type { Message, AssistantMessage, ToolCall, Tool, WorkspaceContext, ToolInfo } from '@coding-agent/contracts';
-import type { AgentEvent, EventType } from '@coding-agent/contracts';
+import type { AgentEvent, EventType, Plan, PlanStep, PlanStepStatus } from '@coding-agent/contracts';
 import { EventBus } from './event-bus';
 import { ToolExecutor, type ToolExecutionStrategy } from './tool-executor';
 import { ToolManager } from './tool-manager';
 import type { SessionStorage } from '../session/storage';
+
+/** plan 模式：off=纯 ReAct；auto=提示词引导自主规划；required=多步骤任务必须先规划 */
+export type PlanMode = 'off' | 'auto' | 'required';
+
+export interface PlanApprovalRequest {
+  planId: string;
+  plan: Plan;
+}
 
 export interface AgentConfig {
   model: string;
@@ -25,6 +33,18 @@ export interface AgentConfig {
    * 与内置 finish_task 拦截组合，外部 hook 在其之后执行。
    */
   beforeToolCall?: (tc: ToolCall, tool: Tool) => Promise<{ block: boolean; reason?: string } | undefined>;
+  /**
+   * plan 模式（默认 'off'）。
+   * Agent 会在 update_plan 首次创建计划（尚未批准）时调用 beforePlanExecute 等待决定。
+   * 未注入 hook 时不等待，直接应用。
+   */
+  planMode?: PlanMode;
+  /**
+   * 可选计划审批 hook：计划首次创建时调用（plan_confirmation_required 事件已发出）。
+   * 返回 `{ approved: false, reason }` 时拒绝理由回传 LLM，由 LLM 修订后再提交。
+   * 执行中的步骤状态更新不触发此 hook。
+   */
+  beforePlanExecute?: (req: PlanApprovalRequest) => Promise<{ approved: boolean; reason?: string }>;
   callLLM: (
     messages: Message[],
     tools: Tool[],
@@ -40,6 +60,8 @@ export interface AgentState {
   isStreaming: boolean;
   turn: number;
   errorMessage?: string;
+  /** 当前计划（最后一个已应用的 update_plan） */
+  plan?: Plan;
 }
 
 export class Agent {
@@ -72,9 +94,12 @@ export class Agent {
         maxParallel: 4,
         workspace: config.workspace,
         beforeToolCall: async (tc, tool) => {
-          // 1. 内置拦截：finish_task 由 Agent 自己处理，不走 executor
+          // 1. 内置拦截：finish_task / update_plan 由 Agent 自己处理，不走 executor
           if (tc.name === 'finish_task') {
             return { block: true, reason: 'finish_task is handled by agent, not executor' };
+          }
+          if (tc.name === 'update_plan') {
+            return { block: true, reason: 'update_plan is handled by agent, not executor' };
           }
           // 2. 外部 hook：由调用方注入（如 Web 端的危险工具确认）
           if (config.beforeToolCall) {
@@ -118,6 +143,18 @@ export class Agent {
         toolName: e.toolName,
         toolCalls: e.toolCalls,
       }));
+
+    // 从最后一条 update_plan 工具消息重建计划（其内容为完整 JSON，不做截断）
+    const planMsg = [...entries]
+      .reverse()
+      .find((e) => e.type === 'message' && e.role === 'tool' && e.toolName === 'update_plan');
+    if (planMsg && planMsg.type === 'message') {
+      try {
+        this.state.plan = (JSON.parse(planMsg.content) as { plan: Plan }).plan;
+      } catch {
+        // 历史格式异常时放弃重建，不影响其余恢复
+      }
+    }
   }
 
   /** 工具结果存入 session 时的最大长度（与 TUI 显示截断一致） */
@@ -128,6 +165,7 @@ export class Agent {
    * 保证两者始终同步，避免各分支散落导致漏存。
    * 工具结果写入 session 时截断到 TOOL_RESULT_MAX_LEN 字符，
    * state.messages 保留完整内容供 LLM 上下文使用。
+   * 例外：update_plan 的结果是计划快照 JSON，restore 时需完整解析，不做截断。
    * 落盘必须 await：运行循环本身串行，保证消息写入不滞后于页面读取。
    */
   private async pushMessage(msg: Message): Promise<void> {
@@ -135,7 +173,7 @@ export class Agent {
     await this.sessionStorage?.append({
       role: msg.role,
       content:
-        msg.role === 'tool' && msg.content.length > Agent.TOOL_RESULT_MAX_LEN
+        msg.role === 'tool' && msg.toolName !== 'update_plan' && msg.content.length > Agent.TOOL_RESULT_MAX_LEN
           ? msg.content.slice(0, Agent.TOOL_RESULT_MAX_LEN) + '…'
           : msg.content,
       toolCallId: msg.toolCallId,
@@ -156,6 +194,7 @@ export class Agent {
     this.state.messages = [];
     this.state.turn = 0;
     this.state.errorMessage = undefined;
+    this.state.plan = undefined;
     await this.sessionStorage?.delete();
   }
 
@@ -213,6 +252,8 @@ export class Agent {
     await this.pushMessage({ role: 'user', content: userInput });
 
     this.state.turn = 0;
+    // 每个 prompt 视为新任务：清空上一轮计划（新计划需重新审批）
+    this.state.plan = undefined;
     this.bus.clearHistory();
 
     await this.bus.emit({ type: 'agent_start', userInput });
@@ -258,8 +299,31 @@ export class Agent {
           return await this.handleFinishTask(finishCall, response);
         }
 
-        // 4. 执行工具
-        const toolResults = await this.executor.executeAll(response.toolCalls, signal);
+        // 3.5 required 档：要执行工具但尚无计划 → 本轮不执行，回传提示（消耗一 turn，maxTurns 兜底）
+        const hasPlanCall = response.toolCalls.some((tc) => tc.name === 'update_plan');
+        if (this.config.planMode === 'required' && !this.state.plan && !hasPlanCall) {
+          // assistant 的每个 toolCall 必须有配对的 tool 结果消息，否则 LLM 上下文非法
+          for (const tc of response.toolCalls) {
+            await this.pushMessage({
+              role: 'tool',
+              content: 'Skipped: planning is required. Call update_plan first with the full step list.',
+              toolCallId: tc.id,
+              toolName: tc.name,
+            });
+          }
+          await this.bus.emit({ type: 'turn_end', turn: this.state.turn, assistantMessage: response, toolResults: [] });
+          continue;
+        }
+
+        // 3.6 update_plan 由 Agent 统一处理（计划状态 + 审批 + 事件），其余工具照常走 executor
+        const planCall = response.toolCalls.find((tc) => tc.name === 'update_plan');
+        if (planCall) {
+          await this.handleUpdatePlan(planCall);
+        }
+        const otherCalls = response.toolCalls.filter((tc) => tc.name !== 'update_plan');
+
+        // 4. 执行其余工具
+        const toolResults = otherCalls.length > 0 ? await this.executor.executeAll(otherCalls, signal) : [];
 
         for (const r of toolResults) {
           if (r) await this.pushMessage(r);
@@ -306,6 +370,74 @@ export class Agent {
     await this.bus.emit({ type: 'turn_end', turn: this.state.turn, assistantMessage: response, toolResults: [] });
     await this.bus.emit({ type: 'agent_end', finalOutput: summary, totalTurns: this.state.turn });
     return summary;
+  }
+
+  /** update_plan 的唯一处理点：解析 → 首次创建时审批 → 应用 → 发事件 */
+  private async handleUpdatePlan(call: ToolCall): Promise<void> {
+    const plan = Agent.parsePlan(call.arguments);
+
+    if (!plan) {
+      await this.pushMessage({
+        role: 'tool',
+        content: 'Error: invalid update_plan arguments. Expected { "steps": [{ "title": string, "status": "pending"|"in_progress"|"completed", "id"?: string }] }.',
+        toolCallId: call.id,
+        toolName: 'update_plan',
+      });
+      return;
+    }
+
+    // 首次创建（尚无已批准计划）时走审批；执行中的步骤状态更新直接应用
+    if (!this.state.plan && this.config.beforePlanExecute) {
+      const planId = `plan-${this.state.turn}`;
+      await this.bus.emit({ type: 'plan_confirmation_required', planId, plan });
+      const decision = await this.config.beforePlanExecute({ planId, plan });
+      if (!decision.approved) {
+        await this.pushMessage({
+          role: 'tool',
+          content: `Plan rejected: ${decision.reason ?? 'no reason given'}. Revise the plan and submit again, or proceed without a plan.`,
+          toolCallId: call.id,
+          toolName: 'update_plan',
+        });
+        return;
+      }
+    }
+
+    this.state.plan = plan;
+    await this.pushMessage({
+      role: 'tool',
+      content: JSON.stringify({ plan }),
+      toolCallId: call.id,
+      toolName: 'update_plan',
+    });
+    await this.bus.emit({ type: 'plan_updated', plan });
+  }
+
+  /** 解析并规范化计划参数；非法返回 null。id 缺失按序号补齐，status 非法归 pending */
+  private static parsePlan(argumentsJson: string): Plan | null {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(argumentsJson);
+    } catch {
+      return null;
+    }
+    const stepsRaw = (raw as { steps?: unknown } | null)?.steps;
+    if (!Array.isArray(stepsRaw) || stepsRaw.length === 0) return null;
+
+    const steps: PlanStep[] = [];
+    for (let i = 0; i < stepsRaw.length; i++) {
+      const s = stepsRaw[i] as { id?: unknown; title?: unknown; status?: unknown } | null;
+      if (typeof s?.title !== 'string' || !s.title.trim()) return null;
+      const status: PlanStepStatus =
+        s.status === 'pending' || s.status === 'in_progress' || s.status === 'completed'
+          ? s.status
+          : 'pending';
+      steps.push({
+        id: typeof s.id === 'string' && s.id.trim() ? s.id : `step-${i + 1}`,
+        title: s.title.trim(),
+        status,
+      });
+    }
+    return { steps };
   }
 
   private async callLLMWithEvents(signal?: AbortSignal): Promise<AssistantMessage> {

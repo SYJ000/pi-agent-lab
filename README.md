@@ -49,6 +49,7 @@ python -m venv .venv
 | `PORT` / `HOST` | `4100` / `127.0.0.1` | Agent Host |
 | `SESSIONS_DIR` | `./sessions` | 会话日志（JSONL，事件+消息全序） |
 | `MCP_CONFIG` | `./mcp.json` | MCP server 配置路径（见下节） |
+| `PLAN_MODE` | `auto` | plan 模式：`off` / `auto` / `required`（见下节） |
 | `APPROVAL_TIMEOUT_MS` | `60000` | 工具审批超时，超时默认拒绝 |
 | `GATEWAY_PORT` / `AGENT_HOST_BASE_URL` | `8000` / `http://127.0.0.1:4100` | FastAPI 网关 |
 
@@ -94,6 +95,15 @@ Runtime 内置 MCP（Model Context Protocol）adapter：启动时自动连接配
 - **错误约定**：MCP 返回 `isError` 转换为 `Error: ...` 文本，与内置工具一致
 - 基于官方 SDK v2（`@modelcontextprotocol/client`）；Agent Host 收到 SIGINT/SIGTERM 时优雅关闭全部连接
 
+## Plan + Execute（规划-执行模式）
+
+Agent 对多步骤任务先产出**结构化计划**（`update_plan` 工具）→ **用户审批（HITL）** → 执行中实时维护步骤状态。与内置工具同构：计划经 `plan_updated` / `plan_confirmation_required` 事件流全端可见，复用现有审批基建（ApprovalStore + confirm 端点）。
+
+- `PLAN_MODE=off|auto|required`（默认 `auto`）：`auto` 由提示词引导 agent 自主决定；`required` 强制多步骤任务先规划再执行；`off` 为纯 ReAct
+- 计划**首次创建时必须审批**（Web 端弹出审批对话框，可填拒绝理由）；被拒理由回传 LLM，修订后重新提交；执行中的步骤状态更新不再重复审批
+- 执行中每开始/完成一步，agent 提交**全量快照**更新；Web 端「执行计划」面板实时展示（pending / in_progress / completed）
+- 会话恢复时从工具消息重建计划；CLI 端计划展示组件后续补充（事件已贯通）
+
 ## 测试
 
 ```bash
@@ -124,5 +134,6 @@ Host 集成测试用 **mock LLM 驱动完整链路**（不依赖本地模型，C
 | P1.5 FastAPI gateway（SSE 透传） | ✅ 完成 |
 | P2 Web UI（React + Vite + Tailwind + shadcn/ui + Zustand + SSE；含 RawEventViewer/审批弹窗/时间线/Diff/Terminal/文件树） | ✅ 完成 |
 | P3a MCP server 接入（`mcp.json` → 工具自动注册，stdio + StreamableHTTP/SSE） | ✅ 完成 |
-| P3b 能力增强（Planning / 权限模型 / FastAPI 网关用途扩展） | 待开始 |
+| P3b Plan + Execute（runtime 核心 + Web 计划面板/审批流；CLI 展示后续补充） | ✅ 完成 |
+| P3c 能力增强（权限模型 / FastAPI 网关用途扩展） | 待开始 |
 | P4 工程优化（CI / docker-compose / 文档 / 打包） | 待开始 |

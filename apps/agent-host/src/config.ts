@@ -3,6 +3,7 @@
  * CLI 与 Host 共用同一套 env 契约（LLM_BASE_URL / LLM_MODEL / OPENAI_API_KEY）。
  */
 import type { Tool, ToolCall } from '@coding-agent/contracts';
+import type { PlanMode } from '@coding-agent/runtime';
 
 export interface HostConfig {
   host: string;
@@ -22,6 +23,12 @@ export interface HostConfig {
   /** 哪些工具需要审批（默认：bash） */
   approvalPolicy?: (toolCall: ToolCall, tool: Tool) => boolean;
   maxSessions: number;
+  /** plan 模式（off/auto/required；默认 auto，非法值回退 auto） */
+  planMode: PlanMode;
+}
+
+function parsePlanMode(v: string | undefined): PlanMode {
+  return v === 'off' || v === 'required' ? v : 'auto';
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -39,5 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     maxTurns: Number(env.MAX_TURNS || 20),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_MS || 60_000),
     maxSessions: Number(env.MAX_SESSIONS || 50),
+    planMode: parsePlanMode(env.PLAN_MODE),
   };
 }

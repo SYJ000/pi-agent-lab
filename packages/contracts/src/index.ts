@@ -6,6 +6,7 @@
 export * from './events';
 export * from './message';
 export * from './tool';
+export * from './plan';
 export * from './workspace';
 export * from './session';
 export * from './stream';
